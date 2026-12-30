@@ -70,8 +70,8 @@ Copy `orders/sort-by-artist`, delete its `rehearsal` folder (only the fake agent
 
 ## Guesses to confirm
 
-- **Stack:** TypeScript on Node.js 26 with Vitest and Prettier, following playlist-party. Zod and YAML read the orders. Effect and ESLint are left out to keep this small.
-- **Sample app:** plain Node.js rather than Next.js, so a full run takes seconds. A lane for playlist-party itself would need its packages installed, a database for some tests, and its own build as a check.
+- **Stack:** TypeScript on Node.js 26 with Vitest and Prettier. Zod and YAML read the orders. Effect and ESLint are left out to keep this small.
+- **Sample app:** plain Node.js rather than Next.js, so a full run takes seconds. A lane for a full Next.js app would need its packages installed, a database for some tests, and its own build as a check.
 - **First kind of work:** small features proved by a test on the page's output.
 - **Limits:** 3 attempts, 15 minutes, $2, 300,000 tokens and 200 changed lines per order.
 - **Approval copies files into the project folder.** Once there is a Git repository, a branch per order would be better.
