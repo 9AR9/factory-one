@@ -1,0 +1,6 @@
+node_modules/
+.factory/
+.env*
+!.env.example
+.DS_Store
+.idea/
