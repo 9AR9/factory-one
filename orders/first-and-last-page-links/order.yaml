@@ -1,0 +1,54 @@
+title: Add first and last page links
+project: playlist-party
+commit: "feat: add first and last page links to long lists"
+
+objective: >
+  Let a visitor jump straight to the first or last page of a long list. Today
+  the page navigation (components/pagination-nav.tsx in apps/web-next) only has
+  Previous and Next, so reaching the end of a long list takes many clicks. Add
+  First and Last beside them, in the same style, and keep everything fitting on
+  a phone. Keep the component's props as they are, so the pages that use it
+  don't change.
+
+scope:
+  # Everything else is off limits.
+  paths:
+    - apps/web-next/components/**
+    - apps/web-next/lib/**
+    - apps/web-next/tests/unit/**
+  # read and edit are the only tools there are. No shell, no commands.
+  tools: [read, edit]
+  # Hosts the coding agent may reach. Only an empty list is supported today.
+  network: []
+
+# Each line names the acceptance test that proves it. The coding agent sees the
+# text but never the test.
+doneWhen:
+  - text: On a page in the middle, there are links with the visible text First, Previous, Next and Last, in that order
+    test: should offer first, previous, next and last in that order
+  - text: First goes to page 1 and Last goes to the final page
+    test: should go to the first and the last page
+  - text: On the first page, First and Previous are still shown but are not links
+    test: should show first and previous without links on the first page
+  - text: On the last page, Next and Last are still shown but are not links
+    test: should show next and last without links on the last page
+  - text: First and Last keep the current search and sort
+    test: should keep the search and sort when jumping to either end
+  - text: The text saying which items are shown and which page this is stays, as in "51–100 of 240 songs" and "Page 2 of 5"
+    test: should still say which songs and which page are shown
+
+budgets:
+  attempts: 3
+  minutes: 45
+  costUsd: 5
+  tokens: 500000
+  diffLines: 200
+
+# Each of these is enforced by a check. A name the factory doesn't know is an error.
+prohibited:
+  - change-existing-tests
+  - change-dependencies
+  - change-check-settings
+  - add-migrations
+  - delete-files
+  - silence-checks

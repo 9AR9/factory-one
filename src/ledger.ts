@@ -11,6 +11,8 @@ const entrySchema = z.discriminatedUnion("event", [
     runner: z.string(),
     orderHash: z.string(),
     baseHash: z.string(),
+    /** Missing from runs made before projects were Git repositories */
+    baseCommit: z.string().optional(),
   }),
   z.strictObject({
     ...common,
@@ -47,7 +49,13 @@ const entrySchema = z.discriminatedUnion("event", [
     note: z.string(),
     changeHash: z.string(),
   }),
-  z.strictObject({ ...common, event: z.literal("change.applied") }),
+  z.strictObject({
+    ...common,
+    event: z.literal("change.applied"),
+    /** Missing from changes that were copied into a folder instead */
+    branch: z.string().optional(),
+    commit: z.string().optional(),
+  }),
   z.strictObject({ ...common, event: z.literal("change.undone") }),
 ]);
 

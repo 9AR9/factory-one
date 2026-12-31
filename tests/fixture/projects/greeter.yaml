@@ -1,0 +1,13 @@
+repository: greeter
+base: main
+npm: 12.2.3
+env:
+  GREETER_MODE: test
+checks:
+  - name: types
+    run: tsc --noEmit
+  - name: formatting
+    run: prettier . --check --no-editorconfig --ignore-unknown
+tests:
+  project: vitest --run
+  acceptance: vitest --run

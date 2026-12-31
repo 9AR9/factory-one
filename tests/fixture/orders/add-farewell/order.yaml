@@ -1,0 +1,26 @@
+title: Say goodbye
+project: greeter
+commit: "feat: say goodbye"
+objective: Add a way to say goodbye to someone by name.
+scope:
+  paths: ["src/**", "tests/**"]
+  tools: [read, edit]
+  network: []
+doneWhen:
+  - text: A goodbye uses the person's name
+    test: should say goodbye by name
+  - text: Spaces around the name are left out
+    test: should leave out spaces around the name
+budgets:
+  attempts: 2
+  minutes: 5
+  costUsd: 2
+  tokens: 300000
+  diffLines: 50
+prohibited:
+  - change-existing-tests
+  - change-dependencies
+  - change-check-settings
+  - add-migrations
+  - delete-files
+  - silence-checks

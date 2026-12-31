@@ -13,7 +13,7 @@ type ProcessOptions = {
   /** The complete environment. Nothing is inherited */
   env: Record<string, string>;
   timeoutMs: number;
-  input?: string;
+  input?: string | Buffer;
 };
 
 const maxOutputChars = 10_000_000;

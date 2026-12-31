@@ -71,7 +71,7 @@ function renderReview({ order, entries, finished, diff }: ReviewInput): string {
       return `<tr><td>${entry.attempt}</td><td>${escape(result)}</td><td>${escape(entry.summary)}</td><td>${formatCost(entry.costUsd)}</td><td>${entry.seconds.toFixed(0)}s</td></tr>`;
     });
   const next = passed
-    ? `<p>To accept it: <code>npm run factory -- approve ${finished.run}</code></p><p>To turn it down: <code>npm run factory -- reject ${finished.run}</code></p>`
+    ? `<p>Approving commits it to a new branch called <code>factory/${escape(order.id)}</code> in ${escape(order.project.name)}. Nothing is pushed.</p><p>To accept it: <code>npm run factory -- approve ${finished.run}</code></p><p>To turn it down: <code>npm run factory -- reject ${finished.run}</code></p>`
     : `<p>${escape(finished.reason)}</p><p>Nothing was changed in the project, and this run can't be approved.</p>`;
   const failures = last
     .filter(({ verdict }) => verdict === "fail")
@@ -88,7 +88,7 @@ function renderReview({ order, entries, finished, diff }: ReviewInput): string {
 <title>${escape(order.title)}</title>
 <style>${styles}</style>
 <h1>${escape(order.title)}</h1>
-<div class="muted">Order ${escape(order.id)}, run ${finished.run}, project ${escape(order.target)}</div>
+<div class="muted">Order ${escape(order.id)}, run ${finished.run}, project ${escape(order.project.name)}</div>
 <div class="state"><p><strong class="${passed ? "pass" : "fail"}">${passed ? "Passed every check. Waiting for your approval." : "Blocked"}</strong></p>${next}</div>
 <p>${escape(order.objective)}</p>
 <h2>Done when</h2>

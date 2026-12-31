@@ -1,23 +1,33 @@
-import { cp, mkdtemp, realpath, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import {
-  factoryRoot,
-  openLedger,
-  runOrder,
-  type Paths,
-} from "../src/factory.ts";
+import { dirname, join } from "node:path";
+import { openLedger, runOrder, type Paths } from "../src/factory.ts";
 import { createFakeRunner } from "../src/runners/fake.ts";
 import type { Runner, RunRequest, RunResult } from "../src/runners/runner.ts";
 
-const orderId = "sort-by-artist";
+const orderId = "add-farewell";
 
-/** A private copy of the sample order and project, so tests never touch the real ones */
+/** Runs Git in a test project, and returns what it printed */
+const git = (dir: string, ...args: string[]) =>
+  execFileSync(
+    "git",
+    ["-c", "user.name=Tester", "-c", "user.email=tester@example.com", ...args],
+    { cwd: dir, encoding: "utf8" },
+  ).trim();
+
+const projectDir = (paths: Paths) => join(paths.root, "greeter");
+
+/** A private factory with a small project of its own, so tests never touch a real one */
 async function createFactory(): Promise<Paths> {
   const root = await realpath(await mkdtemp(join(tmpdir(), "factory-test-")));
-  for (const name of ["orders", "samples"]) {
-    await cp(join(factoryRoot, name), join(root, name), { recursive: true });
-  }
+  await cp(join(import.meta.dirname, "fixture"), root, { recursive: true });
+  const dir = join(root, "greeter");
+  git(dir, "init", "--quiet", "--initial-branch=main");
+  git(dir, "config", "user.name", "Tester");
+  git(dir, "config", "user.email", "tester@example.com");
+  git(dir, "add", "--all");
+  git(dir, "commit", "--quiet", "--no-gpg-sign", "--message=chore: start");
   return { root, state: join(root, ".factory") };
 }
 
@@ -64,7 +74,18 @@ async function readFailures(paths: Paths): Promise<Record<string, string>> {
 
 const addFile =
   (path: string, text: string) =>
-  ({ cell }: RunRequest) =>
-    writeFile(join(cell, path), text);
+  async ({ cell }: RunRequest) => {
+    await mkdir(dirname(join(cell, path)), { recursive: true });
+    await writeFile(join(cell, path), text);
+  };
 
-export { addFile, createFactory, orderId, readFailures, runScenario, runWith };
+export {
+  addFile,
+  createFactory,
+  git,
+  orderId,
+  projectDir,
+  readFailures,
+  runScenario,
+  runWith,
+};

@@ -1,24 +1,33 @@
 import { createHash, randomBytes } from "node:crypto";
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rm,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createDiff, isGreen, runChecks, type CheckResult } from "./checks.ts";
+import {
+  createDiff,
+  isGreen,
+  runChecks,
+  runProjectChecks,
+  type CheckResult,
+} from "./checks.ts";
+import { packTree, prepareImage } from "./container.ts";
+import {
+  createBranch,
+  deleteBranch,
+  findCommit,
+  hasBranch,
+  readCommit,
+} from "./git.ts";
 import { Ledger, type Entry } from "./ledger.ts";
 import { loadOrder, type Order } from "./order.ts";
+import { loadProject } from "./project.ts";
 import { renderReview } from "./review.ts";
 import type { Feedback, Runner, RunResult } from "./runners/runner.ts";
+import { withTempDir } from "./temp.ts";
 import {
   compareTrees,
   hashTree,
+  parseChange,
   readTree,
-  writeSide,
+  serializeChange,
   writeTree,
   type Change,
   type Tree,
@@ -34,20 +43,6 @@ const factoryRoot = join(import.meta.dirname, "..");
 const openLedger = (paths: Paths) =>
   new Ledger(join(paths.state, "ledger.jsonl"));
 const runDir = (paths: Paths, run: string) => join(paths.state, "runs", run);
-
-/** Gives `use` a fresh folder, and deletes the folder whatever happens */
-async function withTempDir<T>(
-  name: string,
-  use: (dir: string) => Promise<T>,
-): Promise<T> {
-  // The real path matters on macOS, where the temporary folder is a link.
-  const dir = await realpath(await mkdtemp(join(tmpdir(), `${name}-`)));
-  try {
-    return await use(dir);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
 
 /** Lets one command change the factory's state at a time */
 async function withLock<T>(paths: Paths, use: () => Promise<T>): Promise<T> {
@@ -68,32 +63,6 @@ async function withLock<T>(paths: Paths, use: () => Promise<T>): Promise<T> {
   } finally {
     await release();
   }
-}
-
-function serializeChange(change: Change): string {
-  return JSON.stringify(
-    [...change].map(([path, { before, after }]) => ({
-      path,
-      before: before?.toString("base64") ?? null,
-      after: after?.toString("base64") ?? null,
-    })),
-  );
-}
-
-function parseChange(text: string): Change {
-  const files = JSON.parse(text) as {
-    path: string;
-    before: string | null;
-    after: string | null;
-  }[];
-  const decode = (value: string | null) =>
-    value === null ? null : Buffer.from(value, "base64");
-  return new Map(
-    files.map(({ path, before, after }) => [
-      path,
-      { before: decode(before), after: decode(after) },
-    ]),
-  );
 }
 
 const sha256 = (text: string) =>
@@ -143,7 +112,14 @@ async function runOrder(
   return withLock(paths, async () => {
     const order = await loadOrder(paths.root, orderId);
     const runner = createRunner(order);
-    const base = await readTree(order.targetDir);
+    const { project } = order;
+    const baseCommit = await findCommit(project.repository, project.base);
+    const base = await readCommit(project.repository, baseCommit);
+    for (const path of order.acceptance.keys()) {
+      if (base.has(path)) throw new Error(`The project already has ${path}`);
+    }
+    log(`Preparing ${project.name}. The first time takes a few minutes`);
+    const image = await prepareImage(project, base);
     const ledger = openLedger(paths);
     await ledger.read();
     const run = `${new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}-${randomBytes(2).toString("hex")}`;
@@ -156,6 +132,7 @@ async function runOrder(
       runner: runner.name,
       orderHash: order.hash,
       baseHash: hashTree(base),
+      baseCommit,
     });
     log(`${order.title} (run ${run}, runner ${runner.name})`);
 
@@ -219,7 +196,7 @@ async function runOrder(
         ];
       } else {
         results = await withTempDir("factory-check", (at) =>
-          runChecks({ order, base, after, dir: at, factoryRoot }),
+          runChecks({ order, base, after, dir: at, image }),
         );
       }
       for (const check of results) {
@@ -231,7 +208,7 @@ async function runOrder(
         });
         log(`  ${check.verdict.padEnd(7)}  ${check.check}`);
       }
-      if (isGreen(results)) break;
+      if (isGreen(order, results)) break;
 
       const failures = results
         .filter(({ verdict }) => verdict === "fail")
@@ -313,28 +290,48 @@ async function listWaiting(paths: Paths): Promise<Finished[]> {
   );
 }
 
-/** Records a person's decision, and copies an approved change into the project */
+/** Finds where an approved change goes, and refuses if anything is not as it was checked */
+async function findTarget(
+  paths: Paths,
+  started: Extract<Entry, { event: "run.started" }>,
+) {
+  const { baseCommit } = started;
+  if (baseCommit === undefined) {
+    throw new Error("This run is from before projects had their own Git base");
+  }
+  const order = await loadOrder(paths.root, started.order);
+  if (order.hash !== started.orderHash) {
+    throw new Error("The work order changed after this run. Run it again");
+  }
+  const { repository } = order.project;
+  if (hashTree(await readCommit(repository, baseCommit)) !== started.baseHash) {
+    throw new Error("The project is not the one that was checked");
+  }
+  const branch = `factory/${order.id}`;
+  if (await hasBranch(repository, branch)) {
+    throw new Error(`The project already has a branch called ${branch}`);
+  }
+  return { order, baseCommit, branch };
+}
+
+/**
+ * Records a person's decision, and commits an approved change to a new branch in the project.
+ * Returns the branch, or `null` for a rejection.
+ */
 async function decide(
   paths: Paths,
   run: string,
   decision: "approved" | "rejected",
   by: string,
   note = "",
-): Promise<void> {
-  await withLock(paths, async () => {
+): Promise<string | null> {
+  return withLock(paths, async () => {
     const { entries, started, changeHash, change } = await loadRun(paths, run);
     if (entries.some(({ event }) => event === "decision")) {
       throw new Error(`Run ${run} was already decided`);
     }
-    const order = await loadOrder(paths.root, started.order);
-    if (decision === "approved") {
-      if (order.hash !== started.orderHash) {
-        throw new Error("The work order changed after this run. Run it again");
-      }
-      if (hashTree(await readTree(order.targetDir)) !== started.baseHash) {
-        throw new Error("The project changed after this run. Run it again");
-      }
-    }
+    const target =
+      decision === "approved" ? await findTarget(paths, started) : null;
     const ledger = openLedger(paths);
     const common = { run, order: started.order };
     await ledger.append({
@@ -345,30 +342,34 @@ async function decide(
       note,
       changeHash,
     });
-    if (decision === "approved") {
-      await writeSide(order.targetDir, change, "after");
-      await ledger.append({ ...common, event: "change.applied" });
-    }
+    if (target === null) return null;
+    const { order, baseCommit, branch } = target;
+    const commit = await createBranch(
+      order.project.repository,
+      baseCommit,
+      branch,
+      change,
+      `${order.commit}\n\nFactory-Run: ${run}`,
+    );
+    await ledger.append({ ...common, event: "change.applied", branch, commit });
+    return branch;
   });
 }
 
-/** Puts the project back to how it was before an approved change */
+/** Deletes the branch an approved change was put on */
 async function undo(paths: Paths, run: string): Promise<void> {
   await withLock(paths, async () => {
-    const { entries, started, change } = await loadRun(paths, run);
-    const last = entries.at(-1)?.event;
-    if (last !== "change.applied") {
+    const { entries, started } = await loadRun(paths, run);
+    const applied = entries.at(-1);
+    if (applied?.event !== "change.applied") {
       throw new Error(`Run ${run} has no applied change to undo`);
     }
-    const order = await loadOrder(paths.root, started.order);
-    const now = await readTree(order.targetDir);
-    for (const [path, { after }] of change) {
-      const current = now.get(path) ?? null;
-      if (after === null ? current !== null : !current?.equals(after)) {
-        throw new Error(`${path} was edited since, so nothing was undone`);
-      }
+    const { branch, commit } = applied;
+    if (branch === undefined || commit === undefined) {
+      throw new Error("This run is from before changes were put on a branch");
     }
-    await writeSide(order.targetDir, change, "before");
+    const order = await loadOrder(paths.root, started.order);
+    await deleteBranch(order.project.repository, branch, commit);
     await openLedger(paths).append({
       run,
       order: started.order,
@@ -377,7 +378,28 @@ async function undo(paths: Paths, run: string): Promise<void> {
   });
 }
 
+/** Runs a project's own checks on its base branch as it is, to show that the factory can work with it */
+async function checkProject(
+  paths: Paths,
+  name: string,
+  log: Log = () => undefined,
+): Promise<boolean> {
+  const project = await loadProject(paths.root, name);
+  const commit = await findCommit(project.repository, project.base);
+  const base = await readCommit(project.repository, commit);
+  log(`Preparing ${name}. The first time takes a few minutes`);
+  const image = await prepareImage(project, base);
+  log(`Checking ${project.base} at ${commit.slice(0, 7)}`);
+  const results = await runProjectChecks(project, image, await packTree(base));
+  for (const { check, verdict, detail, seconds } of results) {
+    log(`  ${verdict.padEnd(7)}  ${check} (${seconds.toFixed(0)}s)`);
+    if (verdict === "fail") log(detail);
+  }
+  return results.every(({ verdict }) => verdict === "pass");
+}
+
 export {
+  checkProject,
   decide,
   factoryRoot,
   listWaiting,

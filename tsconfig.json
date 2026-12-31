@@ -10,5 +10,6 @@
     "erasableSyntaxOnly": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "tests", "samples"]
+  "include": ["src", "tests"],
+  "exclude": ["tests/fixture"]
 }
