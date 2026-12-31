@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  # Every pull request, so ones stacked on another branch are checked too.
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # The same version the Gleneseo projects use, instead of the one bundled
+      # with Node.
+      - name: Install npm 12
+        run: npm install --global npm@12.2.3
+
+      - run: npm ci
+
+      # Checks formatting and types and runs the tests. The tests start
+      # containers, using the Docker daemon the runner already has.
+      - run: npm run build
