@@ -1,0 +1,48 @@
+# Where the project is on this computer. Runs start from the base branch as it is
+# there, so pull before running an order.
+repository: ~/code/gleneseo/playlist-party
+base: master
+
+# The npm version to install packages with. The Node.js version comes from the
+# project's own .nvmrc.
+npm: 12.2.3
+
+# Runs once after the packages are installed, with network access. Only the
+# project's committed package files are there, never a coding agent's work.
+setup: effect-language-service patch
+
+# Placeholders the app needs in order to build. Never put a real secret here.
+env:
+  DATABASE_URL: postgres://nobody:nothing@127.0.0.1:1/none
+  BETTER_AUTH_SECRET: placeholder-for-checks-only-not-a-real-one
+  BETTER_AUTH_URL: http://localhost:3000
+  NEXT_PUBLIC_BETTER_AUTH_URL: http://localhost:3000
+
+# Each one runs in its own container with no network. These match the project's
+# own `npm run build`, plus a production build of the web app.
+checks:
+  - name: production build
+    in: apps/web-next
+    run: next build --webpack
+  - name: lint
+    run: eslint .
+  - name: web app lint
+    in: apps/web-next
+    run: eslint
+  - name: types
+    run: tsc -b
+  - name: web app types
+    in: apps/web-next
+    run: next typegen && tsc --noEmit
+  - name: browser test types
+    run: tsc -p tests/uat/tsconfig.json
+  - name: formatting
+    run: prettier . --check --no-editorconfig --ignore-unknown
+
+tests:
+  # The project's own tests. The factory adds its own way of reading the result.
+  project: vitest --run --coverage
+  # Runs only an order's acceptance tests.
+  acceptance: vitest --run
+  # A throwaway database for tests that use Testcontainers.
+  database: postgres:18-alpine

@@ -9,7 +9,6 @@
   "scripts": {
     "factory": "node src/cli.ts",
     "demo": "node src/cli.ts demo",
-    "sample": "node samples/song-list/app/server.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest --run",
     "prettier:check": "prettier . --check --no-editorconfig --ignore-unknown",

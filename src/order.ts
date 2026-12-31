@@ -1,22 +1,38 @@
 import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { readFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { parse } from "yaml";
 import { z } from "zod";
+import { loadProject, type Project } from "./project.ts";
 import { readTree, type Tree } from "./tree.ts";
 
 /** Every effect an order can prohibit. Each one is enforced in `checks.ts` */
 const prohibitedEffects = [
   "change-existing-tests",
   "change-dependencies",
+  "change-check-settings",
   "add-migrations",
   "delete-files",
   "silence-checks",
 ] as const;
 
+/** Without these, a change could decide how it is judged */
+const alwaysProhibited = [
+  "change-dependencies",
+  "change-check-settings",
+] as const;
+
+/** Every acceptance test is in a folder with this name, at the place in the project where it runs */
+const acceptanceFolder = "factory-acceptance";
+
 const orderSchema = z.strictObject({
   title: z.string().min(1),
-  target: z.string().min(1),
+  project: z.string().min(1),
+  /** The first line of the commit that approval makes */
+  commit: z
+    .string()
+    .regex(/^[a-z]+(\([\w-]+\))?!?: \S.*$/)
+    .max(100),
   objective: z.string().min(1),
   scope: z.strictObject({
     paths: z.array(z.string().min(1)).min(1),
@@ -35,18 +51,23 @@ const orderSchema = z.strictObject({
     tokens: z.int().positive(),
     diffLines: z.int().positive(),
   }),
-  prohibited: z.array(z.enum(prohibitedEffects)),
+  prohibited: z
+    .array(z.enum(prohibitedEffects))
+    .refine(
+      (listed) => alwaysProhibited.every((effect) => listed.includes(effect)),
+      `must include ${alwaysProhibited.join(" and ")}`,
+    ),
 });
 
 type OrderSpec = z.infer<typeof orderSchema>;
 
-type Order = OrderSpec & {
+type Order = Omit<OrderSpec, "project"> & {
   id: string;
   /** The order's own folder, which the coding agent never sees */
   dir: string;
-  targetDir: string;
+  project: Project;
   acceptance: Tree;
-  /** Identifies the exact order text and acceptance tests that were used */
+  /** Identifies the exact order, project settings and acceptance tests that were used */
   hash: string;
 };
 
@@ -65,24 +86,29 @@ async function loadOrder(root: string, id: string): Promise<Order> {
       `orders/${id}/order.yaml is not valid:\n${z.prettifyError(parsed.error)}`,
     );
   }
-  const targetDir = resolve(root, parsed.data.target);
-  if (!(await stat(targetDir).catch(() => null))?.isDirectory()) {
-    throw new Error(`The order's target folder does not exist: ${targetDir}`);
-  }
+  const project = await loadProject(root, parsed.data.project);
   const acceptance = await readTree(join(dir, "acceptance"));
-  if (![...acceptance.keys()].some((path) => path.endsWith(".test.ts"))) {
-    throw new Error(`orders/${id}/acceptance has no .test.ts files`);
+  const paths = [...acceptance.keys()];
+  if (!paths.some((path) => /\.test\.tsx?$/.test(path))) {
+    throw new Error(
+      `orders/${id}/acceptance has no .test.ts or .test.tsx files`,
+    );
   }
-  const hash = createHash("sha256").update(text);
+  for (const path of paths) {
+    if (!path.split("/").slice(0, -1).includes(acceptanceFolder)) {
+      throw new Error(`${path} must be in a folder called ${acceptanceFolder}`);
+    }
+  }
+  const hash = createHash("sha256").update(text).update(project.text);
   for (const [path, content] of acceptance) hash.update(path).update(content);
   return {
     ...parsed.data,
     id: basename(dir),
     dir,
-    targetDir,
+    project,
     acceptance,
     hash: hash.digest("hex"),
   };
 }
 
-export { loadOrder, orderSchema, type Order };
+export { acceptanceFolder, loadOrder, type Order };

@@ -1,12 +1,5 @@
 import { createHash } from "node:crypto";
-import {
-  mkdir,
-  readdir,
-  readFile,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 /** File contents by path, relative to a project folder, with `/` separators */
@@ -85,24 +78,38 @@ function compareTrees(before: Tree, after: Tree): Change {
   return change;
 }
 
-/** Writes one side of a change into a project folder */
-async function writeSide(
-  dir: string,
-  change: Change,
-  side: "before" | "after",
-): Promise<void> {
-  for (const [path, versions] of change) {
-    const content = versions[side];
-    if (content === null) await rm(join(dir, path), { force: true });
-    else await writeTree(dir, new Map([[path, content]]));
-  }
+function serializeChange(change: Change): string {
+  return JSON.stringify(
+    [...change].map(([path, { before, after }]) => ({
+      path,
+      before: before?.toString("base64") ?? null,
+      after: after?.toString("base64") ?? null,
+    })),
+  );
+}
+
+function parseChange(text: string): Change {
+  const files = JSON.parse(text) as {
+    path: string;
+    before: string | null;
+    after: string | null;
+  }[];
+  const decode = (value: string | null) =>
+    value === null ? null : Buffer.from(value, "base64");
+  return new Map(
+    files.map(({ path, before, after }) => [
+      path,
+      { before: decode(before), after: decode(after) },
+    ]),
+  );
 }
 
 export {
   compareTrees,
   hashTree,
+  parseChange,
   readTree,
-  writeSide,
+  serializeChange,
   writeTree,
   type Change,
   type Tree,

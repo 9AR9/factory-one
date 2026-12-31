@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import {
+  checkProject,
   decide,
   factoryRoot,
   listWaiting,
@@ -18,11 +19,12 @@ import { createRunner } from "./runners/index.ts";
 const usage = `Usage: npm run factory -- <command>
 
   run <order> --runner <runner>   Run a work order. Runners: claude, claude:<model>, fake:learns, fake:stuck
-  approve [run]                   Accept a change that passed, and copy it into the project
+  approve [run]                   Accept a change that passed, and commit it to a new branch in the project
   reject [run]                    Turn a change down
-  undo <run>                      Take an approved change back out of the project
+  undo <run>                      Delete the branch an approved change was put on
   ledger [run]                    Show what happened
-  demo                            Run the sample order twice with the fake runner, at no cost`;
+  check <project>                 Run a project's own checks on its base branch, with no order
+  demo                            Run the first order with the fake runner, at no cost`;
 
 const paths: Paths = {
   root: factoryRoot,
@@ -83,15 +85,21 @@ async function askForDecision(
     }
     const note =
       decision === "rejected" ? await prompt.question("Why? (optional) ") : "";
-    await decide(paths, found.run, decision, userInfo().username, note);
+    const branch = await decide(
+      paths,
+      found.run,
+      decision,
+      userInfo().username,
+      note,
+    );
+    console.log(
+      branch === null
+        ? "Rejected. The project was not changed."
+        : `Approved. The change is on the local branch ${branch}, and nothing was pushed. To delete the branch: npm run factory -- undo ${found.run}`,
+    );
   } finally {
     prompt.close();
   }
-  console.log(
-    decision === "approved"
-      ? `Approved. The change is now in the project. To take it out: npm run factory -- undo ${found.run}`
-      : "Rejected. The project was not changed.",
-  );
 }
 
 async function showLedger(runId: string | undefined): Promise<void> {
@@ -113,7 +121,9 @@ async function showLedger(runId: string | undefined): Promise<void> {
         case "decision":
           return `${entry.decision} by ${entry.by}${entry.note ? `: ${entry.note}` : ""}`;
         case "change.applied":
-          return "change copied into the project";
+          return entry.branch === undefined
+            ? "change copied into the project"
+            : `change committed to ${entry.branch}`;
         case "change.undone":
           return "change taken back out of the project";
       }
@@ -123,11 +133,6 @@ async function showLedger(runId: string | undefined): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  if (!process.allowedNodeEnvironmentFlags.has("--allow-net")) {
-    throw new Error(
-      "This Node.js version can't cut tests off from the network. Use the version in .nvmrc",
-    );
-  }
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: { runner: { type: "string" } },
@@ -140,13 +145,14 @@ async function main(): Promise<void> {
   else if (command === "reject") await askForDecision(name, "rejected");
   else if (command === "undo" && name) {
     await undo(paths, name);
-    console.log("Undone. The project is back to how it was.");
+    console.log(
+      "Undone. The branch is deleted. If you pushed it, the copy on GitHub is still there.",
+    );
   } else if (command === "ledger") await showLedger(name);
   else if (command === "demo") {
-    console.log("== A coding agent that never fixes its bug ==\n");
-    await run("sort-by-artist", "fake:stuck");
-    console.log("\n\n== A coding agent that learns from the failure ==\n");
-    await run("sort-by-artist", "fake:learns");
+    await run("first-and-last-page-links", "fake:learns");
+  } else if (command === "check" && name) {
+    if (!(await checkProject(paths, name, console.log))) process.exitCode = 1;
   } else throw new Error(usage);
 }
 
